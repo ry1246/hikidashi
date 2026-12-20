@@ -3,7 +3,7 @@
 ```mermaid
 sequenceDiagram
     actor User
-    participant API as Go API
+    participant API as Hono API
     participant CHAT as Chat Service
     participant WF as Workflow
     participant RET as Retriever Service
@@ -12,8 +12,8 @@ sequenceDiagram
     participant OL as Ollama
 
     User->>API: POST /api/v1/chat
-    API->>CHAT: Answer(question, top_k, filters)
-    CHAT->>WF: Run(state)
+    API->>CHAT: answer(question, topK, filters)
+    CHAT->>WF: run(state)
     WF->>RET: Retrieve
     RET->>OL: 質問のEmbedding
     RET->>QD: Dense Search（filter, top_k, score_threshold）

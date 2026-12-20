@@ -11,7 +11,7 @@ Parse → メタデータ抽出 → Normalize → Chunk → Embedding → Qdrant
 ```mermaid
 sequenceDiagram
     actor User
-    participant API as Go API
+    participant API as Hono API
     participant DB as PostgreSQL
     participant W as Worker
     participant SRC as Source Folder
@@ -69,10 +69,12 @@ sequenceDiagram
 
 ## 9.6 非同期実行
 
-- 外部キューは使わない。Backendは単一プロセスで、起動時にworker goroutineを1つ作り、channelから同期ジョブと取り込みジョブを1件ずつ処理する。
-- ジョブ投入はDBへのコミット後に行う。channelが満杯でもHTTP Handlerを止めない（投入方式は実装時に決める）。
+- 外部キューは使わない。Backendは単一プロセスで、プロセス内のキュー（自作）から、同期ジョブと取り込みジョブを1件ずつ非同期に処理する。
+- ジョブ投入はDBへのコミット後に行う。HTTP Handlerはジョブの完了を待たない。
 - workerは `pending → processing` を条件付きUPDATEで行い、0件ならスキップする。
-- ジョブにはリクエストの `context.Context` を使わず、サーバーの寿命に紐づくcontextを使う。
+- ジョブにはリクエストの `AbortSignal` を使わず、サーバーの寿命に紐づくSignalを使う。
+- 重いCPU処理でイベントループを止めない。APIの応答が遅くなる場合は `worker_threads` への分離を検討する。
+- ジョブ内の例外は必ず捕捉し、1件の失敗でプロセスを落とさない。
 
 起動時の回復:
 

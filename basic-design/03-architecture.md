@@ -6,7 +6,7 @@
 flowchart TB
     U[Browser]
     FE[Nuxt Frontend]
-    API[Go API Server]
+    API[Hono API Server]
     SS[Source Sync Service]
     DS[Document Service]
     CS[Chat Service]
@@ -80,7 +80,7 @@ flowchart LR
 - 取り込み元フォルダは `:ro` でマウントし、ホスト側のパスは環境変数で指定する。
 - サービス間の接続先は環境変数で切り替える。
 - 永続データはPostgreSQL、Qdrant、ローカルファイルに置く。
-- 不必要なマイクロサービス化をせず、Backend内を責務別packageに分割する。
+- 不必要なマイクロサービス化をせず、Backend内を責務別モジュールに分割する。
 
 ## 3.3 Backendレイヤー
 
@@ -96,4 +96,4 @@ Repository・Gateway の interface
 PostgreSQL・Qdrant・Ollama・File System の実装
 ```
 
-interfaceは利用する側のpackageで定義する。Workflow Nodeは外部システムへ直接アクセスせず、Serviceを呼び出す。HTTP Handlerは入力検証、Service呼び出し、レスポンス変換に限定する。APIのRequest / Response structは、DBやQdrant用の型と分ける。
+interfaceは利用する側のモジュールで定義する。Workflow Nodeは外部システムへ直接アクセスせず、Serviceを呼び出す。HTTP Handlerは入力検証、Service呼び出し、レスポンス変換に限定する。APIのRequest / Responseの型は、DBやQdrant用の型と分ける。

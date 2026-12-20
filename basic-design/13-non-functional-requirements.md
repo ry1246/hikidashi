@@ -34,14 +34,14 @@
 - Handler、Service、Repository/Gatewayを分離し、過剰な抽象化は避ける。
 - Retrieverをinterface化し、Hybrid Search等の追加の影響を局所化する。
 - 設定は一元管理し、環境変数名と既定値を `.env.example` に記載する。
-- Go Modulesとnpmの依存、コンテナイメージのバージョンを固定する。
+- npmの依存、コンテナイメージのバージョンを固定する。
 - DB Schema変更はMigrationで管理する。
 
 ## 13.5 テスト容易性
 
 - Ollama、Qdrant、File Systemはinterfaceで差し替え可能にする。
 - Chunker、Parser、メタデータ抽出、差分判定、Repositoryを単体テストする。
-- APIの正常系・異常系を `httptest` でテストする。
+- APIの正常系・異常系を `app.request()` でテストする。
 - Fake ServiceでワークフローのNode順と分岐を確認する。
 - テスト用に作ったサンプルのコードとメモだけをリポジトリに含める。
 

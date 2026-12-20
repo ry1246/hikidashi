@@ -25,11 +25,11 @@
 
 ## 12.2 ログ方針
 
-- `log/slog` で構造化ログを標準出力へ出し、request_id、処理名、document_id、所要時間、エラー種別を含める。
+- `pino` で構造化ログを標準出力へ出し、request_id、処理名、document_id、所要時間、エラー種別を含める。
 - 質問全文、Chunk本文、文書本文は既定で出力しない。
-- エラーは `%w` でラップし、詳細はBackendログ、Frontendには安全なメッセージだけを返す。
-- panicはmiddlewareとworkerで回復し、記録する。
-- OllamaやQdrantの呼び出しには `context` でタイムアウトを設定する。
+- エラーは `cause` を保持して送出し、詳細はBackendログ、Frontendには安全なメッセージだけを返す。
+- 未捕捉の例外はHonoの `onError` とジョブ実行部で捕捉し、記録する。
+- OllamaやQdrantの呼び出しには `AbortSignal` でタイムアウトを設定する。
 - 一時的な接続失敗の再試行は回数と待機時間に上限を設け、入力不正やモデル未取得は再試行しない。
 
 ## 12.3 整合性・回復

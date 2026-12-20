@@ -66,34 +66,34 @@
 | Layer | Technology |
 |---|---|
 | Frontend | Nuxt.js / Vue / TypeScript |
-| Backend | Go / 標準ライブラリ `net/http` |
-| Validation | Goのstructによる入力定義と明示的な検証関数 |
+| Backend | Node.js / TypeScript / Hono |
+| Validation | Zod |
 | Workflow | 自作の軽量ワークフロー層（6章） |
 | LLM Runtime | Ollama |
 | Generation | Ollama |
 | Embedding | Ollama |
 | Vector Database | Qdrant |
 | Metadata Database | PostgreSQL |
-| DB Access | pgx / sqlc |
-| DB Migration | SQLファイルによるMigrationツール（goose、golang-migrate等） |
+| DB Access | Drizzle ORM |
+| DB Migration | drizzle-kit（生成したSQLファイルをGitで管理） |
 | Infrastructure | Docker Compose |
-| Package Management | Go Modules / npm |
+| Package Management | npm workspaces |
 
 バージョンは実装時点で互換性のある安定版を選択すること。
 
-依存ライブラリは明示的に管理すること。標準ライブラリで足りる処理（HTTPルーティング、JSON、ログ）は外部ライブラリを追加しない。
+依存ライブラリは明示的に管理すること。Node.js標準機能で足りる処理（ファイル操作、ハッシュ、ジョブの実行）は外部ライブラリを追加しない。
 
 Backendの主要な外部依存は次を基本とする。
 
 | 用途 | 候補 |
 |---|---|
-| Ollama | 公式Goパッケージ `github.com/ollama/ollama/api`、またはHTTP APIの直接呼び出し |
-| Qdrant | 公式Goクライアント `github.com/qdrant/go-client` |
-| PostgreSQL | `github.com/jackc/pgx/v5`、クエリは `sqlc` で型付きコードを生成 |
-| 設定ファイル | YAMLパーサー（`sources.yaml` の読み込み） |
-| ログ | 標準ライブラリ `log/slog` |
+| Ollama | 公式パッケージ `ollama`、またはHTTP APIの直接呼び出し |
+| Qdrant | 公式クライアント `@qdrant/js-client-rest` |
+| PostgreSQL | `drizzle-orm` と `pg` |
+| 設定ファイル | `yaml`（`sources.yaml` の読み込み） |
+| ログ | `pino` |
 
-Frontend（TypeScript）とBackend（Go）の間のAPI型を揃える方式（OpenAPIからの生成、Goのstructからの生成、手書き等）は、Phase 3（Frontend）の着手前に決める。それまでは、どの方式にも移行できるよう、Go側でAPIの入出力用struct（Request / Response）をDBやQdrant用の型と分けて定義しておく。
+FrontendとBackendの間のAPI型を揃える方式（Hono RPC、共有パッケージのZodスキーマ等）は、Phase 3（Frontend）の着手前に決める。それまでは、APIの入出力の型（Request / Response）をDBやQdrant用の型と分けて定義しておく。
 
 EmbeddingモデルとGenerationモデルは、**日本語とソースコードの両方を扱えること**を選定条件とする。
 
@@ -110,7 +110,7 @@ EmbeddingモデルとGenerationモデルは、**日本語とソースコード�
                    Nuxt.js Frontend
                           |
                           v
-                   Go API Server
+                   Hono API Server
                           |
         +-----------------+-----------------+
         |                 |                 |
@@ -165,8 +165,8 @@ sources:
       - "**/test/**"
       - "**/node_modules/**"
     problem_id_patterns:
-      - "acc/ts/(?P<contest>[a-z]+\\d+)/(?P<task>[a-z])/main\\.ts"
-      - "js/(?P<contest_type>ABC|ARC|AGC)/(?P<number>\\d+)/(?P<task>[A-Z])\\.(ts|js|md)"
+      - "acc/ts/(?<contest>[a-z]+\\d+)/(?<task>[a-z])/main\\.ts"
+      - "js/(?<contest_type>ABC|ARC|AGC)/(?<number>\\d+)/(?<task>[A-Z])\\.(ts|js|md)"
   - id: notes
     collection: projects
     path: /sources/notes
@@ -350,9 +350,9 @@ Answer + Sources
 
 # 6. ワークフロー設計
 
-質問処理のオーケストレーションは、Backend内の自作ワークフロー層（Goパッケージ `workflow`）で行う。
+質問処理のオーケストレーションは、Backend内の自作ワークフロー層（`workflow` モジュール）で行う。
 
-LangGraphのような汎用グラフ実行エンジンは作らない。Nodeと遷移をGoのコードで明示的に定義する、小さな仕組みとする。
+LangGraphのような汎用グラフ実行エンジンは作らない。Nodeと遷移をTypeScriptのコードで明示的に定義する、小さな仕組みとする。
 
 初期のワークフローは以下とする。
 
@@ -406,53 +406,49 @@ NodeにQdrantやOllamaへのアクセス処理を直接実装しないこと。
 
 Stateは必要最低限にする。1リクエストの間だけ使い、永続化しない。
 
-```go
-package workflow
+```ts
+// workflow/types.ts
+export type Source = {
+  documentId: string;
+  chunkId: string;
+  collection: string;
+  path: string;
+  lineStart: number;
+  lineEnd: number;
+  problemId: string | null;
+  heading: string | null;
+  text: string;
+  score: number;
+};
 
-type Source struct {
-	DocumentID string  `json:"document_id"`
-	ChunkID    string  `json:"chunk_id"`
-	Collection string  `json:"collection"`
-	Path       string  `json:"path"`
-	LineStart  int     `json:"line_start"`
-	LineEnd    int     `json:"line_end"`
-	ProblemID  *string `json:"problem_id"`
-	Heading    *string `json:"heading"`
-	Text       string  `json:"text"`
-	Score      float32 `json:"score"`
-}
-
-type State struct {
-	Question    string
-	TopK        int
-	Collections []string
-	Sources     []Source
-	Answer      string
-}
+export type State = {
+  question: string;
+  topK: number;
+  collections: string[];
+  languages: string[];
+  sources: Source[];
+  answer: string;
+};
 ```
 
 ## 6.3 ワークフロー層の仕組み
 
 ワークフロー層は次の最小限の要素だけを持つ。
 
-```go
-package workflow
-
-import "context"
-
+```ts
 // Node は State を受け取り、更新した State を返す。
-type Node func(ctx context.Context, s State) (State, error)
+export type Node = (state: State, signal: AbortSignal) => Promise<State>;
 
-// Next は Node 実行後の State から次の Node 名を決める。"" は終了を表す。
-type Next func(s State) string
+// Next は Node 実行後の State から次の Node 名を決める。null は終了を表す。
+export type Next = (state: State) => string | null;
 ```
 
 - ワークフローは「Node名 → Node」と「Node名 → 次のNodeを決める関数」の対応として、コードで静的に定義する。
-- 実行器は開始Nodeから順にNodeを呼び出し、`Next` が `""` を返したら終了する。
+- 実行器は開始Nodeから順にNodeを呼び出し、`Next` が `null` を返したら終了する。
 - 並列実行、ループ、途中状態の保存（チェックポイント）は実装しない。
 - 実行ステップ数に上限を設け、遷移の定義ミスによる無限ループを防ぐ。
-- 各Nodeの実行時に、Node名・所要時間・エラーを構造化ログ（`log/slog`）へ出力する。
-- `context.Context` によるタイムアウトとキャンセルを各Nodeへ伝播する。
+- 各Nodeの実行時に、Node名・所要時間・エラーを構造化ログ（`pino`）へ出力する。
+- `AbortSignal` によるタイムアウトとキャンセルを各Nodeへ伝播する。
 - Nodeがエラーを返した場合は以降のNodeを実行せず、エラーを呼び出し元（Chat Service）へ返す。
 
 将来、Query RewriteやRerankingを追加する場合も、Nodeと遷移の追加で対応できる構成とする。
@@ -554,7 +550,7 @@ Chunk IDは再取り込み時にも安定する方式で生成すること。
 
 # 8. Backend API
 
-Goの標準ライブラリ `net/http` で以下のREST APIを実装する。
+Honoで以下のREST APIを実装する。
 
 Base path：
 
@@ -811,7 +807,7 @@ OllamaについてはGPU環境やOSの違いを考慮し、ホスト環境での
 
 - Repository
 - Docker Compose
-- Go API Server
+- Hono API Server
 - Nuxt.js
 - PostgreSQL接続
 - Ollama接続
@@ -904,7 +900,7 @@ OllamaについてはGPU環境やOSの違いを考慮し、ホスト環境での
 
 検索精度を測定する評価基盤は作成しない。
 
-ただし、通常のソフトウェアテストは実装すること。Backendは `go test`（HTTPは `net/http/httptest`）、Frontendは各種テストツールを使用する。
+ただし、通常のソフトウェアテストは実装すること。BackendはVitest（HTTPはHonoの `app.request()`）、Frontendは各種テストツールを使用する。
 
 最低限：
 

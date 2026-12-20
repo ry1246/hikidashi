@@ -5,7 +5,7 @@
 | 文書名 | 個人エンジニアリング知識ベース 基本設計書 |
 | 対象 | MVP（Phase 1〜5） |
 | 作成日 | 2026-11-22 |
-| ステータス | 第3版（2026-12-20 要件定義の個人知識ベース化・Goバックエンド化を反映） |
+| ステータス | 第3版（2026-12-20 要件定義の個人知識ベース化・TypeScriptバックエンド化を反映） |
 | 要件定義 | `../design.md` |
 
 ## 0.1 設計上の前提
@@ -21,7 +21,6 @@
 
 | 項目 | 決める時期 |
 |---|---|
-| FrontendとBackendのAPI型を揃える方式（OpenAPIからの生成、Goのstructからの生成、手書き等） | Phase 3の着手前 |
-| Migrationツール（goose、golang-migrate等） | Phase 1 |
+| FrontendとBackendのAPI型を揃える方式（Hono RPC、共有パッケージのZodスキーマ等） | Phase 3の着手前 |
 | Embedding / Generationモデル（日本語とソースコードの両方を扱えること） | Phase 1 |
 | Chunk Sizeの単位（文字数またはToken数）と初期値 | Phase 2 |
