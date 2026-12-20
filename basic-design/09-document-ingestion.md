@@ -1,107 +1,81 @@
 # 9. 文書取り込みフロー
 
-## 9.1 登録シーケンス
+## 9.1 共通パイプライン
+
+```text
+Parse → メタデータ抽出 → Normalize → Chunk → Embedding → Qdrant upsert → 状態更新
+```
+
+## 9.2 同期
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant FE as Nuxt Frontend
-    participant API as FastAPI
-    participant DOC as Document Service
-    participant FS as File System
+    participant API as Go API
     participant DB as PostgreSQL
-    participant ING as Ingestion Service
-    participant OL as Ollama Embedding
+    participant W as Worker
+    participant SRC as Source Folder
     participant QD as Qdrant
 
-    User->>FE: ファイルを選択して登録
-    FE->>API: POST /api/v1/documents
-    API->>DOC: upload(file)
-    DOC->>DOC: 形式・サイズ検証、SHA-256計算
-    DOC->>DB: content_hash重複確認
-    alt 重複あり
-        DOC-->>API: DuplicateDocument
-        API-->>FE: 409 Conflict
-    else 新規文書
-        DOC->>FS: UUID配下へ安全に保存
-        DOC->>DB: status=pendingで登録
-        DOC-->>API: Document
-        API-->>FE: 202 Accepted
-        DOC-)ING: 取り込みを非同期開始
-        ING->>DB: status=processing
-        ING->>ING: Parse → Normalize → Chunk
-        loop Chunk batch
-            ING->>OL: Embedding生成
-            OL-->>ING: vectors
-            ING->>QD: Points upsert
-        end
-        ING->>DB: status=completed, chunk_count=N
-        FE->>API: GET /documents（ポーリング）
-        API-->>FE: completed
-    end
+    User->>API: POST /sources/{id}/sync
+    API->>DB: source_syncs を running で登録
+    API-)W: 同期ジョブを投入
+    API-->>User: 202
+    W->>SRC: 走査（include / exclude、SHA-256）
+    W->>DB: 登録済み文書と比較
+    W->>QD: 追加・更新を取り込み、消えた文書を削除
+    W->>DB: 件数と completed を記録
 ```
 
-## 9.2 処理規則
+差分判定（キーは取り込み元ID + 相対パス）:
 
-1. API受付中に形式、拡張子、MIME、サイズ、空ファイルを検証する。
-2. ストリームとしてSHA-256を計算し、一時保存後に重複を判定する。
-3. ファイル保存とメタデータ登録が片方だけ成功した場合は補償処理し、孤児ファイルを残さない。
-4. 文書登録後は速やかに `202` を返し、取り込み本体を非同期で実行する。
-5. Parser出力はページまたはセクション単位のメタデータを保持する。
-6. 正規化では検索に不要な空白を整えるが、意味を変える加工は行わない。
-7. Chunk SizeとOverlapは設定値とし、空Chunkは破棄する。
-8. Embeddingは過負荷を避けるバッチ単位で生成する。
-9. すべてのPoint登録後に文書を `completed` にする。
-10. 途中失敗時は作成済みPointを文書IDで削除し、文書を `failed` にして原因を記録する。
+| 状況 | 処理 |
+|---|---|
+| 未登録 | 追加 |
+| SHA-256が変化 | 再取り込み |
+| SHA-256が同じで `completed` | 何もしない |
+| SHA-256が同じで `failed` | 再試行 |
+| 登録済みだが対象に存在しない | ChunkとDBレコードを削除 |
 
-## 9.3 再取り込み
+- 取り込み元が存在しない・読み取れない・走査が途中で失敗した場合は、同期を `failed` にし、**何も削除しない**。
+- 1ファイルの失敗は `failed` として記録し、次へ進む。個別に読めないファイルは削除扱いにしない。
+- ルート外を指すシンボリックリンクは辿らない。取り込み元への書き込みは行わない。
+- 次は設定に関係なく除外する: `.git`、`node_modules`、`dist`、`build` 等の成果物、`.env*`、`*.pem`、`*.key` 等、ロックファイル、バイナリ、最大サイズ超過。
+- Chunk設定や抽出ルールを変えても、内容が同じファイルは同期では再処理されない。反映するには再取り込みする。
 
-```mermaid
-sequenceDiagram
-    participant API as FastAPI
-    participant DOC as Document Service
-    participant DB as PostgreSQL
-    participant ING as Ingestion Service
-    participant QD as Qdrant
+## 9.3 アップロード
 
-    API->>DOC: reindex(document_id)
-    DOC->>DB: 文書・元ファイル存在確認
-    DOC->>DB: status=pending, error=NULL
-    DOC-->>API: 202 Accepted
-    DOC-)ING: 非同期実行
-    ING->>DB: status=processing
-    ING->>ING: Parse → Normalize → Chunk → Embed（全Chunk分）
-    ING->>QD: 決定的IDで新Pointをupsert（chunk_index 0..N-1を上書き）
-    ING->>QD: document_id一致かつchunk_index >= Nの旧Pointを削除
-    ING->>DB: completed, chunk_count=N
-```
+1. 拡張子、サイズ、空ファイル、UTF-8を検証する。
+2. SHA-256で重複を判定する。
+3. ファイルを保存し、`pending` で登録して `202` を返し、ジョブを投入する。
+4. 保存と登録の片方だけ成功した場合は、残った側を取り消す。
 
-置換は「全Chunkの生成とEmbeddingの成功 → 新Pointのupsert → 余った旧Pointの削除」の順に行う。
+## 9.4 解析とChunk分割
 
-- 旧Pointを先に全件削除しないため、再取り込み中も文書は検索対象に残り、検索できない期間が生じない。
-- Point IDは `document_id` と `chunk_index` から決定的に生成するため、upsertで同じ位置の旧Pointが上書きされ、重複しない。新しいChunk数Nが旧Chunk数より少ない場合に残る `chunk_index >= N` のPointだけを削除する。この削除のため、`chunk_index` にもPayload indexを作成する。
-- upsert中は新旧Chunkが一時的に混在しうる。MVPでは単一利用者を前提にこれを許容し、一時Collectionによる完全なアトミック置換は行わない。
-- Parse・Embedding・upsert・削除のいずれかが失敗した場合は、初回取り込みと同様に文書IDで全Pointを削除し、`failed` として原因を記録する。これにより「`failed` の文書のPointはQdrantに残らない」状態を保つ。元ファイルは保持するため再試行できる。
+- UTF-8以外は失敗とする。
+- 問題ID: `problem_id_patterns` をパスに適用し、小文字の `{コンテスト}_{問題}` に正規化する。一致しなければNULL。
+- タグ: Markdownのfront matterの `tags`、またはコード先頭コメントの `@tags`。なくても取り込む。
+- Markdownは見出し単位で分割し、長い節はさらに分割する。
+- コードはChunk Size以下なら1ファイル1Chunk。超える場合はトップレベルの関数・クラスや空行を優先する。構文解析器は必須としない。
+- テキストは段落を優先する。
+- すべてのChunkに行範囲（元ファイル基準）を持たせ、空Chunkは破棄する。
+- Chunk SizeはEmbeddingモデルの最大入力長を超えないようにする。
 
-## 9.4 削除
+## 9.5 再取り込みと削除
 
-削除はQdrantの関連Point、元ファイル、PostgreSQLメタデータの順に実行する。途中失敗時に「削除済み」と誤表示しないよう、PostgreSQLレコードは最後まで保持する。
+再取り込みは「全ChunkのEmbedding成功 → 決定的IDでupsert → `chunk_index >= 新Chunk数` の旧Pointを削除」の順に行う。旧Pointを先に消さないため、重複せず、検索できない期間も生じない（新旧の一時的な混在は許容する）。失敗した場合は文書IDで全Pointを削除して `failed` にする。同期ファイルは取り込み元から読み直し、ファイルがなければ `failed` にする。
 
-`pending` と `processing` の文書の削除は `409 DOCUMENT_BUSY` とする（8.1の操作表）。`pending` を削除可能にすると、キュー投入済みのジョブが元ファイルのない状態で開始されるためである。ジョブのキャンセル機構は導入後に検討する。
+削除はQdrantのPoint、アップロードファイル（ある場合）、DBレコードの順に行う。取り込み元のファイルは削除しない。
 
-## 9.5 非同期実行方式
+## 9.6 非同期実行
 
-MVPでは外部キューやワーカープロセスを使わず、Backendプロセス内で取り込みを実行する。
+- 外部キューは使わない。Backendは単一プロセスで、起動時にworker goroutineを1つ作り、channelから同期ジョブと取り込みジョブを1件ずつ処理する。
+- ジョブ投入はDBへのコミット後に行う。channelが満杯でもHTTP Handlerを止めない（投入方式は実装時に決める）。
+- workerは `pending → processing` を条件付きUPDATEで行い、0件ならスキップする。
+- ジョブにはリクエストの `context.Context` を使わず、サーバーの寿命に紐づくcontextを使う。
 
-- Backendは単一プロセス（Uvicorn worker数1）で起動する。複数プロセスでの実行は対象外（1.3）。
-- 起動時に取り込み用のバックグラウンドワーカーを1つ生成し、プロセス内キューから文書IDを1件ずつ取り出して処理する。同時実行数は1とし、Ollamaへの過負荷を防ぐ。
-- ジョブ投入は、`pending` 状態がPostgreSQLにコミットされた後に行う。キューには文書IDだけを入れ、処理対象の状態はPostgreSQLを正とする。
-- ワーカーは処理開始時に `pending → processing` を条件付きUPDATEで遷移させ、更新件数が0件なら処理をスキップする。
-- CPU負荷の高い解析やOllama・Qdrantの同期呼び出しは、APIの応答を妨げないようイベントループ外（スレッド）で実行する。
+起動時の回復:
 
-プロセス内キューは再起動で失われるため、起動時に次の回復処理を行う。
-
-1. `processing` の文書：中断されたものとして、文書IDで部分登録されたPointを削除し、`failed`（エラー要約「取り込みが中断されました。再取り込みしてください。」）にする。
-2. `pending` の文書：まだ処理が始まっていないため、`created_at` の昇順でキューへ再投入する。
-
-具体的な実装手段（`asyncio` タスク、スレッド等）は実装時に選定するが、上記の振る舞いを満たすこと。
+1. `processing` の文書はPointを削除して `failed` にする。
+2. `pending` の文書は `created_at` 順に再投入する。
+3. `running` の同期は `failed` にする（再実行はユーザーが行う）。

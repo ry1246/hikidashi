@@ -2,89 +2,71 @@
 
 ## 8.1 PostgreSQL: `documents`
 
-| Column | PostgreSQL Type | Null | 制約・説明 |
+| Column | Type | Null | 制約・説明 |
 |---|---|---|---|
 | `id` | UUID | No | PK |
-| `filename` | VARCHAR(255) | No | 表示用の元ファイル名 |
-| `file_path` | TEXT | No | アプリ管理領域内の保存先。APIには露出しない |
-| `file_type` | VARCHAR(16) | No | `pdf` / `md` / `txt` のCHECK制約 |
-| `content_hash` | CHAR(64) | No | 小文字16進SHA-256、UNIQUE |
-| `status` | VARCHAR(16) | No | `pending` / `processing` / `completed` / `failed` のCHECK制約 |
-| `chunk_count` | INTEGER | No | 既定値0、0以上のCHECK制約 |
-| `error_message` | TEXT | Yes | 取り込み失敗理由。成功時はNULL |
-| `created_at` | TIMESTAMPTZ | No | UTC、作成時刻 |
-| `updated_at` | TIMESTAMPTZ | No | UTC、更新時刻 |
+| `source_id` | VARCHAR(64) | No | 取り込み元ID。アップロードは `upload` |
+| `relative_path` | TEXT | No | 取り込み元ルートからの相対パス。アップロードは `{id}/{ファイル名}` |
+| `collection` | VARCHAR(32) | No | `competitive` / `projects` |
+| `file_type` | VARCHAR(16) | No | `md` / `txt` / `ts` / `js` / `py` |
+| `language` | VARCHAR(16) | No | `typescript` / `javascript` / `python` / `markdown` / `text` |
+| `title` | VARCHAR(255) | No | 最初の見出し、なければファイル名 |
+| `problem_id` | VARCHAR(64) | Yes | 競プロのみ |
+| `tags` | TEXT[] | No | 既定値は空配列 |
+| `file_path` | TEXT | Yes | アップロードの保存先。同期ファイルはNULL。APIに出さない |
+| `content_hash` | CHAR(64) | No | SHA-256 |
+| `status` | VARCHAR(16) | No | `pending` / `processing` / `completed` / `failed` |
+| `chunk_count` | INTEGER | No | 既定値0、0以上 |
+| `error_message` | TEXT | Yes | 失敗理由の要約 |
+| `created_at` | TIMESTAMPTZ | No | 作成日時 |
+| `updated_at` | TIMESTAMPTZ | No | 更新日時 |
 
-Index:
+制約・Index:
 
-- `UNIQUE CONSTRAINT uq_documents_content_hash (content_hash)`：重複文書防止と同時登録時の競合制御
-- `INDEX ix_documents_status (status)`：状態絞り込み
-- `INDEX ix_documents_created_at (created_at DESC)`：一覧表示
-
-DBの文字コードはUTF-8、タイムゾーンはUTCを基準とする。Schema変更はMigrationツールで管理し、アプリ起動時の暗黙的なテーブル再作成は行わない。文書登録時の重複判定は事前照会だけに依存せず、UNIQUE制約違反も捕捉して `409 Conflict` へ変換する。
+- `UNIQUE (source_id, relative_path)`
+- `UNIQUE (content_hash) WHERE source_id = 'upload'`：アップロードの重複防止。同期ファイルは同じ内容が複数あってよい
+- `(collection)`、`(status)`、`(created_at DESC)` のIndex
 
 状態遷移:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending: メタデータ登録
+    [*] --> pending
     pending --> processing: 取り込み開始
     processing --> completed: 全Chunk登録成功
     processing --> failed: 解析・Embedding・登録失敗
-    failed --> pending: 再取り込み予約
-    completed --> pending: 再取り込み予約
-    pending --> failed: 開始前の回復不能エラー
+    failed --> pending: 再取り込み
+    completed --> pending: 再取り込み・内容の変更
 ```
 
-- `completed` への更新と同時に `chunk_count` を確定し、`error_message` をNULLへ戻す。
-- `failed` への更新時は、ユーザーが原因と対処を判断できる範囲のエラー要約を保存する。
-- 起動時の回復処理は9.5で定義する。Backendは単一プロセスで取り込みを実行するため、起動時点の `processing` はすべて中断されたものとみなし、経過時間によるしきい値は設けない。
+`pending` / `processing` の文書への削除・再取り込みは `409 DOCUMENT_BUSY` とする。状態の確認と遷移は条件付きUPDATE1文で行い、更新0件なら `409` とする。
 
-状態ごとに許可する操作:
+## 8.2 PostgreSQL: `source_syncs`
 
-| 状態 | 詳細・一覧 | 再取り込み | 削除 |
+| Column | Type | Null | 説明 |
 |---|---|---|---|
-| `pending` | 可 | `409 DOCUMENT_BUSY` | `409 DOCUMENT_BUSY` |
-| `processing` | 可 | `409 DOCUMENT_BUSY` | `409 DOCUMENT_BUSY` |
-| `completed` | 可 | 可（`202`、`pending` へ遷移） | 可（`204`） |
-| `failed` | 可 | 可（`202`、`pending` へ遷移） | 可（`204`） |
+| `id` | UUID | No | PK |
+| `source_id` | VARCHAR(64) | No | 取り込み元ID |
+| `status` | VARCHAR(16) | No | `running` / `completed` / `failed` |
+| `added_count` | INTEGER | No | 追加件数 |
+| `updated_count` | INTEGER | No | 更新件数 |
+| `deleted_count` | INTEGER | No | 削除件数 |
+| `failed_count` | INTEGER | No | 失敗件数 |
+| `error_message` | TEXT | Yes | 同期全体の失敗理由 |
+| `started_at` | TIMESTAMPTZ | No | 開始日時 |
+| `finished_at` | TIMESTAMPTZ | Yes | 終了日時 |
 
-状態の確認と遷移は、条件付きUPDATE（例：`WHERE id = :id AND status IN ('completed', 'failed')`）で1文として行い、更新件数が0件なら `409` とする。これにより、確認と遷移の間に別の要求が割り込む競合を防ぐ。
+`UNIQUE (source_id) WHERE status = 'running'` により多重実行を防ぐ。
 
-## 8.2 Qdrant: `document_chunks`
+## 8.3 Qdrant: `knowledge_chunks`
 
-- Distance: Embeddingモデルが推奨する距離尺度。初期候補はCosine。
-- Vector size: 設定されたEmbeddingモデルの出力次元と一致させる。
-- 1 Point = 1 Chunk。
-- Point IDは `document_id` と `chunk_index` から決定的に生成するUUIDとし、同じ文書の再取り込みで安定させる。
+- 1 Point = 1 Chunk。知識の「コレクション」はPayloadの項目であり、QdrantのCollectionは1つ。
+- DistanceはEmbeddingモデルの推奨（初期候補はCosine）、次元数はモデルの出力と一致させる。
+- Point IDは `document_id` と `chunk_index` から決定的に生成するUUIDとする。
+- Payload: `document_id`、`chunk_index`、`collection`、`source_id`、`path`、`language`、`problem_id`、`tags`、`title`、`heading`、`line_start`、`line_end`、`text`
+- Payload index: `collection`、`language`、`problem_id`、`document_id`、`chunk_index`
+- Embeddingモデルを変更する場合は既存Pointと混在させず、Collectionを作り直して全件再取り込みする。
 
-Payload:
+## 8.4 ファイル保存
 
-```json
-{
-  "document_id": "document-uuid",
-  "chunk_index": 0,
-  "filename": "travel_policy.pdf",
-  "text": "第5条 宿泊費…",
-  "page": 3,
-  "section": null
-}
-```
-
-- `document_id` にPayload indexを作成し、削除・再取り込み時の絞り込みに利用する。
-- `chunk_index` にPayload index（integer）を作成し、再取り込み時に余った旧Point（`chunk_index >= 新Chunk数`）の削除に利用する。
-- `page` はPDFでは1始まりのページ番号、Markdown/TXTでは `null` とする。
-- `section` は見出しを取得可能な場合のみ設定する。
-- Embeddingモデルまたはベクトル次元を変更する場合、既存Collectionとの混在を禁止し、全件再取り込みまたは新Collectionへの移行を行う。
-
-## 8.3 ファイル保存
-
-```text
-data/
-├── uploads/
-│   └── {document_id}/
-│       └── original.{extension}
-└── postgres/                 # PostgreSQLコンテナの永続化領域
-```
-
-元ファイル名を直接パスとして利用せず、文書UUID配下の固定名で保存する。許可された拡張子、MIMEの整合性、最大サイズを検証し、社内文書やDBをGit管理対象外とする。
+アップロードは `data/uploads/{document_id}/original.{extension}` に保存し、元ファイル名を保存パスに使わない。同期ファイルはコピーせず、取り込み元から読む。
