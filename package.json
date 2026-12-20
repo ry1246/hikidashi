@@ -1,0 +1,9 @@
+{
+  "name": "hikidashi",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*"],
+  "engines": {
+    "node": ">=26"
+  }
+}

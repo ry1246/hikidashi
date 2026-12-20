@@ -1,0 +1,29 @@
+# 依存とビルド成果物
+node_modules/
+dist/
+.nuxt/
+.output/
+*.tsbuildinfo
+
+# 秘密情報
+.env
+.env.*
+!.env.example
+
+# ローカルの永続データ
+/uploads/
+/data/
+
+# ログ
+*.log
+logs/
+
+# OS
+.DS_Store
+
+# 開発
+task.md
+CLAUDE.md
+/basic-design/
+/design.md
+/basic-design.md
