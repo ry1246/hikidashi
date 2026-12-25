@@ -3,6 +3,9 @@ import { createApp } from "./app.js";
 
 const app = createApp();
 
-serve({ fetch: app.fetch, port: 3000, hostname: "127.0.0.1" }, (info) => {
+const hostname = process.env.HOST ?? "127.0.0.1";
+const port = Number(process.env.PORT ?? 3000);
+
+serve({ fetch: app.fetch, port, hostname }, (info) => {
   console.log(`listening on http://${info.address}:${info.port}`);
 });
