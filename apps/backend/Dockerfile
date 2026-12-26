@@ -17,6 +17,7 @@ COPY apps/backend/package.json apps/backend/
 COPY apps/frontend/package.json apps/frontend/
 RUN npm ci -w backend --omit=dev
 COPY --from=build /app/apps/backend/dist apps/backend/dist
+RUN mkdir -p /data/uploads && chown node:node /data/uploads
 USER node
 WORKDIR /app/apps/backend
 EXPOSE 3000

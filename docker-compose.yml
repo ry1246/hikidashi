@@ -26,6 +26,42 @@ services:
     volumes:
       - qdrant-data:/qdrant/storage
 
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-hikidashi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hikidashi}
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_URL: http://host.docker.internal:11434
+      UPLOAD_DIR: /data/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - uploads-data:/data/uploads
+      - ${SOURCE_ATCODER_DIR:?SOURCE_ATCODER_DIR is required}:/sources/atcoder:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      - backend
+
 volumes:
   postgres-data:
   qdrant-data:
+  uploads-data:
