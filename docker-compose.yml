@@ -38,6 +38,9 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-hikidashi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hikidashi}
       QDRANT_URL: http://qdrant:6333
       OLLAMA_URL: http://host.docker.internal:11434
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:?EMBEDDING_MODEL is required}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:?EMBEDDING_DIMENSION is required}
+      GENERATION_MODEL: ${GENERATION_MODEL:?GENERATION_MODEL is required}
       UPLOAD_DIR: /data/uploads
     extra_hosts:
       - "host.docker.internal:host-gateway"
