@@ -13,7 +13,7 @@ const valid = {
 describe("loadConfig", () => {
   it("applies defaults and coerces numbers", () => {
     const config = loadConfig(valid);
-    expect(config.PORT).toBe(3001);
+    expect(config.PORT).toBe(3000);
     expect(config.EMBEDDING_DIMENSION).toBe(768);
   });
 
