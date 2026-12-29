@@ -21,4 +21,8 @@ describe("loadConfig", () => {
     const { DATABASE_URL: _omit, ...rest } = valid;
     expect(() => loadConfig(rest)).toThrow(/DATABASE_URL/);
   });
+
+  it("defaults QDRANT_TIMEOUT_MS to 5000", () => {
+    expect(loadConfig(valid).QDRANT_TIMEOUT_MS).toBe(5000);
+  });
 });

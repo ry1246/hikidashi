@@ -7,6 +7,7 @@ const configSchema = z.object({
 
   DATABASE_URL: z.url(),
   QDRANT_URL: z.url(),
+  QDRANT_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   OLLAMA_URL: z.url(),
 
   EMBEDDING_MODEL: z.string().min(1),
