@@ -12,6 +12,7 @@ const configSchema = z.object({
   OLLAMA_EMBED_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
   OLLAMA_GENERATE_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
   OLLAMA_PING_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
+  HEALTH_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
 
   EMBEDDING_MODEL: z.string().min(1),
   EMBEDDING_DIMENSION: z.coerce.number().int().positive(),
